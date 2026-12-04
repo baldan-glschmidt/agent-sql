@@ -1,0 +1,144 @@
+CREATE OR REPLACE PROCEDURE PRC_EXPORTAR_PEDIDO_FINANCEIRO AS
+    v_arquivo UTL_FILE.FILE_TYPE;
+    v_aberto  BOOLEAN := FALSE;
+
+    CURSOR c_dados IS
+        SELECT DISTINCT
+               pf.bloco BLOCO,
+               pf.semana SEMANA,
+               pf.categoria_no_grafico CATEGORIA_NO_GRAFICO,
+               c.numped PEDIDO,
+               pf.cliente CLIENTE,
+               pf.situacao_financeira SITUACAO_FINANCEIRA,
+               pf.obs_financeira OBS_FINANCEIRA,
+               pf.prioridade_erp PRIORIDADE_ERP,
+               pf.itens_a ITENS_A,
+               pf.itens_p ITENS_P,
+               pf.data_pedido_completo DATA_PEDIDO_COMPLETO,
+               pf.valor_a_produzir_status_a VALOR_A_PRODUZIR_STATUS_A,
+               pf.valor_produzido_status_p VALOR_PRODUZIDO_STATUS_P,
+               pf.valor_pedido VALOR_PEDIDO,
+               pf.ultima_disponibilidade ULTIMA_DISPONIBILIDADE,
+               b.descpg CONDICAO_PG,
+               c.numnco NOTA_FUTURA,
+               a.usu_loginweb LOGINWEB,
+               a.vlrlpr ABERTO_MOEDA_EMP,
+               a.tnspro TNSPRO,
+               d.obsped OBS_PEDIDO,
+               d.obsdat DATA_FINALIZADO,
+               NVL((
+                   SELECT SUM(ipv.vlrliq)
+                   FROM e140ipv ipv
+                   WHERE ipv.codemp = a.codemp
+                     AND ipv.filped = a.codfil
+                     AND ipv.numped = a.numped
+               ), 0) VALOR_FATURADO
+        FROM e120ped a
+        JOIN e028cpg b
+          ON b.codemp = a.codemp
+         AND b.codcpg = a.codcpg
+        JOIN e120ipd c
+          ON c.codemp = a.codemp
+         AND c.codfil = a.codfil
+         AND c.numped = a.numped
+        LEFT JOIN e120obs d
+          ON d.codemp = c.codemp
+         AND d.codfil = c.codfil
+         AND d.numped = c.numped
+         AND d.obsped LIKE '%Aviso Pedido Finalizado%'
+        INNER JOIN SAPPROT.PEDIDO_FINANCEIRO pf
+          ON pf.pedido = a.numped;
+
+    FUNCTION csv(p_valor VARCHAR2) RETURN VARCHAR2 IS
+    BEGIN
+        RETURN '"' ||
+               REPLACE(
+                   REPLACE(
+                       REPLACE(NVL(p_valor, ''), '"', '""'),
+                       CHR(13), ' '
+                   ),
+                   CHR(10), ' '
+               ) ||
+               '"';
+    END csv;
+
+    FUNCTION csv(p_valor NUMBER) RETURN VARCHAR2 IS
+    BEGIN
+        RETURN csv(
+            TO_CHAR(
+                p_valor,
+                'TM9',
+                'NLS_NUMERIC_CHARACTERS=''.,'''
+            )
+        );
+    END csv;
+
+    FUNCTION csv(p_valor DATE) RETURN VARCHAR2 IS
+    BEGIN
+        RETURN csv(TO_CHAR(p_valor, 'YYYY-MM-DD HH24:MI:SS'));
+    END csv;
+
+BEGIN
+    v_arquivo := UTL_FILE.FOPEN_NCHAR(
+        location     => 'ARQBIP',
+        filename     => 'PEDIDO_FINANCEIRO.csv',
+        open_mode    => 'W',
+        max_linesize => 32767
+    );
+    v_aberto := TRUE;
+
+    UTL_FILE.PUT_LINE_NCHAR(
+        v_arquivo,
+        TO_NCHAR(
+            'BLOCO;SEMANA;CATEGORIA_NO_GRAFICO;PEDIDO;CLIENTE;' ||
+            'SITUACAO_FINANCEIRA;OBS_FINANCEIRA;PRIORIDADE_ERP;' ||
+            'ITENS_A;ITENS_P;DATA_PEDIDO_COMPLETO;' ||
+            'VALOR_A_PRODUZIR_STATUS_A;VALOR_PRODUZIDO_STATUS_P;' ||
+            'VALOR_PEDIDO;ULTIMA_DISPONIBILIDADE;CONDICAO_PG;' ||
+            'NOTA_FUTURA;LOGINWEB;ABERTO_MOEDA_EMP;TNSPRO;' ||
+            'OBS_PEDIDO;DATA_FINALIZADO;VALOR_FATURADO'
+        )
+    );
+
+    FOR r IN c_dados LOOP
+        UTL_FILE.PUT_LINE_NCHAR(
+            v_arquivo,
+            TO_NCHAR(
+                csv(r.bloco) || ';' ||
+                csv(r.semana) || ';' ||
+                csv(r.categoria_no_grafico) || ';' ||
+                csv(r.pedido) || ';' ||
+                csv(r.cliente) || ';' ||
+                csv(r.situacao_financeira) || ';' ||
+                csv(r.obs_financeira) || ';' ||
+                csv(r.prioridade_erp) || ';' ||
+                csv(r.itens_a) || ';' ||
+                csv(r.itens_p) || ';' ||
+                csv(r.data_pedido_completo) || ';' ||
+                csv(r.valor_a_produzir_status_a) || ';' ||
+                csv(r.valor_produzido_status_p) || ';' ||
+                csv(r.valor_pedido) || ';' ||
+                csv(r.ultima_disponibilidade) || ';' ||
+                csv(r.condicao_pg) || ';' ||
+                csv(r.nota_futura) || ';' ||
+                csv(r.loginweb) || ';' ||
+                csv(r.aberto_moeda_emp) || ';' ||
+                csv(r.tnspro) || ';' ||
+                csv(r.obs_pedido) || ';' ||
+                csv(r.data_finalizado) || ';' ||
+                csv(r.valor_faturado)
+            )
+        );
+    END LOOP;
+
+    UTL_FILE.FCLOSE(v_arquivo);
+    v_aberto := FALSE;
+
+EXCEPTION
+    WHEN OTHERS THEN
+        IF v_aberto THEN
+            UTL_FILE.FCLOSE(v_arquivo);
+        END IF;
+        RAISE;
+END PRC_EXPORTAR_PEDIDO_FINANCEIRO;
+/
